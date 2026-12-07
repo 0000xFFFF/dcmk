@@ -1,0 +1,3 @@
+- add --fps & --fps-cam option
+- change all args to use - instead of _
+- add arg to load wav file for alarm pixel

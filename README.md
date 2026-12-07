@@ -1,7 +1,60 @@
-# dcmk
+# dcmk - dahua camera motion kiosk
 
 Motion detection kiosk for Dahua cameras. A Rust rebuild of
 [dahua_camera_motion](https://github.com/0000xFFFF/dahua_camera_motion).
+
+For this project to work you must enable channel 0 and RTSP in your dahua web portal settings.
+
+
+## Connecting...
+
+![test](assets/preview/connecting.png)
+
+<p align="center">
+  <i>This is what the default layout looks like (there are more!).</i>
+</p>
+
+## Zoom on motion
+
+By default we zoom on the camera that has the largest detected motion.
+
+![test](assets/preview/motion_zoom_largest.gif)
+<p align="center">
+  <i>Not real camera footage! (for privacy reasons) (--test footage)</i>
+</p>
+
+Motion detection is done on camera 0 (dahua makes a 704x576 mosaic of all 8 cameras on it).
+
+![test](assets/preview/mosaic.jpeg)
+<p align="center">
+  <i>Mosaic.</i>
+</p>
+
+
+Instead of doing detection on 8 (1920x1080) streams (16588800 pixels), we feed the motion detector only channel 0 (mosaic), so depending on the area of the mosaic we focus on that camera stream.
+(e.g. we detect motion in top left corner it will zoom on camera 1 (but it's a 1920x1080 stream)).
+
+Test with ffplay if you can play the stream:
+```bash
+ffplay -rtsp_transport tcp "rtsp://username:password@device_ip:554/cam/realmonitor?channel=0&subtype=0"
+```
+
+---
+
+## Frozen streams
+
+![test](assets/preview/stream_frozen.png)
+<p align="center">
+  <i>Example of real footage.</i>
+</p>
+
+
+A camera that has delivered no new frame for 2 seconds keeps showing its last
+picture, with a red warning triangle, "STREAM FROZEN" and the time without
+frames drawn over it at 50% opacity. The warning disappears when frames resume.
+
+
+---
 
 ## Requirements
 
@@ -21,7 +74,11 @@ sudo apt install clang libclang-dev pkg-config libopencv-dev \
 ```sh
 cargo build --release          # target/release/dcmk
 cargo test
-cargo install --path .         # optional
+
+# install to /usr/local/bin
+./install.sh
+# OR install to rust bin
+cargo install --path .
 ```
 
 Without sound (no ALSA needed): `cargo build --release --no-default-features`
@@ -37,25 +94,9 @@ DCMK_PASSWORD=<password> dcmk -i <ip> -u <user>   # keeps the password out of `p
 All options: `dcmk --help`. The option names of the C++ version still work,
 including `-ww`, `-dm`, `-fca` and friends.
 
-## Test mode
-
-`--test` replaces the cameras with eight animations plus the channel 0 mosaic.
-Everything after the video input is the same code as with real cameras.
-
-| Option | Default | |
-|---|---|---|
-| `--test-width` | 1920 | width of each simulated camera |
-| `--test-height` | 1080 | height of each simulated camera |
-| `--test-motion` | `turns` | `turns`: cameras 1 to 8 move for 6 s each, then 6 s of quiet. `all`: everything moves |
-
-The mosaic is always 704x576, like the real one. Use `--width`/`--height` for
-the window size.
-
-Test mode does not exercise RTSP or hardware decoding.
-
 ## Kiosk with cage (recommended)
 
-The intended way to run this on a dedicated screen is the
+The intended way to run this is on a dedicated screen is the
 [cage](https://github.com/cage-kiosk/cage) Wayland kiosk compositor, which
 runs one program fullscreen and nothing else. `launch.sh` does that:
 
@@ -164,20 +205,43 @@ the biggest takes the top left tile, which is the taller row when rows differ.
 Try it with `dcmk --test --test-motion all --multi-motion`. A camera stays in the
 layout for 3 s after its motion stops, like the single camera zoom.
 
-## Frozen streams
-
-A camera that has delivered no new frame for 2 seconds keeps showing its last
-picture, with a red warning triangle, "STREAM FROZEN" and the time without
-frames drawn over it at 50% opacity. The warning disappears when frames resume.
 
 ## Ignore areas and alarm pixels
 
+### Ignore areas
+
+Ignore areas (contours) is just a blacked out filter we apply to the mosaic image before we feed it to the detector.
+
+Useful if you have a tree in the shot, wind will move the tree causing the motion detector to keep zooming on that camera, use ignore areas to ignore annoying stuff.
+
+![test](assets/preview/ignore.gif)
+
+- Click around to get pixel coords (printed in terminal).
+- Press `c` to put contour point
+- Close each area with `v`
+- `b` clears all.
+
+### Alarm pixels
+
+Alarm pixels are pixels you can place down which will play a sound if detection is near it.
+
+(default sound is in: "assets/clicky-8-bit-sfx.wav")
+
+Useful to place on doors if your camera points to one.
+
+![test](assets/preview/alarm.gif)
+
+- Press `x` to place down alarm pixel.
+- `z` to clear them all.
+
+Run this to make them:
 ```sh
 dcmk --test -iamake
 ```
 
-Click points (or press `c`), close each area with `v`, add alarm pixels with `x`.
-The matching `-ic` and `-ap` arguments are printed. Coordinates are in the
-704x576 mosaic, so values from the C++ version still apply. With
-`--focus_channel` they are in screen coordinates.
+- Keep track of what is being printed to terminal `-ic` is ignore contours and `-ap` for alarm pixels, use those arguments to start your config.
+
+
+Coordinates are in the 704x576 mosaic, so values from the C++ version still apply. With
+`--focus_channel` they are in screen coordinates (not mosaic).
 
