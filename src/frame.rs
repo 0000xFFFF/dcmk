@@ -66,6 +66,19 @@ impl Slot {
         s.interval = 0.0;
     }
 
+    /// Time since the newest frame arrived; None when there is no frame.
+    pub fn idle(&self) -> Option<std::time::Duration> {
+        let s = lock(&self.0);
+        s.frame.as_ref().and(s.last).map(|t| t.elapsed())
+    }
+
+    /// Test helper: pretend the newest frame arrived `by` ago.
+    #[cfg(test)]
+    pub fn backdate(&self, by: std::time::Duration) {
+        let mut s = lock(&self.0);
+        s.last = s.last.and_then(|t| t.checked_sub(by));
+    }
+
     /// Measured publish rate, if at least two frames have arrived.
     pub fn fps(&self) -> Option<f64> {
         let s = lock(&self.0);

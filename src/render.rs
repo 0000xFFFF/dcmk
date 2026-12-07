@@ -1,13 +1,18 @@
 //! Builds the picture that goes on screen.
 
+use std::time::Duration;
+
 use anyhow::Result;
 use opencv::core::{self, Mat, Point, Rect, Scalar, Size};
 use opencv::imgproc::{self, FILLED, FONT_HERSHEY_SIMPLEX, INTER_LINEAR, LINE_8};
 use opencv::prelude::*;
 
 use crate::app::{App, Mode, View};
-use crate::frame::Hub;
+use crate::frame::{Hub, Slot};
 use crate::geom::{Area, CHANNELS, MOSAIC_H, MOSAIC_W, cell_area, mosaic_to_tile};
+
+/// A camera that has sent nothing for this long is shown as frozen.
+const FROZEN_AFTER: Duration = Duration::from_secs(2);
 
 const MINIMAP_W: i32 = MOSAIC_W / 4;
 const MINIMAP_H: i32 = MOSAIC_H / 4;
@@ -153,6 +158,68 @@ fn text(
     Ok(())
 }
 
+/// Error symbol (warning triangle) and a message drawn over the whole tile at
+/// 50% opacity: the symbol is painted on a copy that is then blended 1:1 with
+/// the untouched feed.
+fn frozen_overlay(canvas: &mut Mat, tile: Area, seconds: u64) -> Result<()> {
+    if tile.w < 40 || tile.h < 40 {
+        return Ok(());
+    }
+    let mut roi = Mat::roi_mut(canvas, rect(tile))?;
+    let base = roi.try_clone()?;
+    let mut over = base.try_clone()?;
+    let unit = f64::from(tile.w.min(tile.h));
+    let cx = tile.w / 2;
+    let r = (unit * 0.16) as i32; // half width of the triangle
+    let top = tile.h / 2 - (unit * 0.20) as i32;
+    let bottom = top + (r as f64 * 1.75) as i32;
+    let triangle = core::Vector::<Point>::from_iter([
+        Point::new(cx, top),
+        Point::new(cx + r, bottom),
+        Point::new(cx - r, bottom),
+    ]);
+    imgproc::fill_convex_poly(&mut over, &triangle, color(0, 0, 230), LINE_8, 0)?;
+    // The exclamation mark.
+    let bar_w = (r / 6).max(2);
+    let bar_top = top + (r as f64 * 0.55) as i32;
+    let bar_bottom = top + (r as f64 * 1.15) as i32;
+    imgproc::rectangle(
+        &mut over,
+        Rect::new(cx - bar_w, bar_top, bar_w * 2, bar_bottom - bar_top),
+        color(255, 255, 255),
+        FILLED,
+        LINE_8,
+        0,
+    )?;
+    imgproc::circle(
+        &mut over,
+        Point::new(cx, bottom - (r as f64 * 0.30) as i32),
+        bar_w,
+        color(255, 255, 255),
+        FILLED,
+        LINE_8,
+        0,
+    )?;
+    // The message, centred below the symbol.
+    let scale = (unit / 600.0).max(0.4);
+    let thickness = ((scale * 2.0) as i32).max(1);
+    let mut y = bottom + (unit * 0.08) as i32 + (scale * 24.0) as i32;
+    for (line, factor) in [
+        ("STREAM FROZEN".to_string(), 1.0),
+        (format!("no new frames for {seconds} s"), 0.6),
+    ] {
+        let s = scale * factor;
+        let t = ((s * 2.0) as i32).max(2);
+        let mut baseline = 0;
+        let size = imgproc::get_text_size(&line, FONT_HERSHEY_SIMPLEX, s, t, &mut baseline)?;
+        let org = Point::new((tile.w - size.width) / 2, y);
+        text(&mut over, &line, org, s, t, color(255, 255, 255))?;
+        y += size.height + (unit * 0.03) as i32 + thickness;
+    }
+    core::add_weighted(&over, 0.5, &base, 0.5, 0.0, &mut roi, -1)?;
+    Ok(())
+}
+
 pub struct Renderer {
     pub width: i32,
     pub height: i32,
@@ -194,16 +261,27 @@ impl Renderer {
 
     fn draw_camera(&self, canvas: &mut Mat, hub: &Hub, ch: u8, tile: Area) -> Result<()> {
         if let Some((_, frame)) = hub.cameras[usize::from(ch)].latest() {
-            return blit(&*frame, canvas, tile);
+            blit(&*frame, canvas, tile)?;
+            return self.mark_if_frozen(canvas, &hub.cameras[usize::from(ch)], tile);
         }
         if self.low_cpu
             && let Some(mosaic) = hub.cameras[0].latest().map(|(_, f)| f)
             && let Some(cell) = crop_cell(mosaic.cols(), mosaic.rows(), ch)
         {
             let crop = Mat::roi(&*mosaic, rect(cell))?;
-            return blit(&crop, canvas, tile);
+            blit(&crop, canvas, tile)?;
+            return self.mark_if_frozen(canvas, &hub.cameras[0], tile);
         }
         self.placeholder(canvas, tile, &ch.to_string())
+    }
+
+    /// Draws the frozen-stream warning when `slot` has not delivered a frame
+    /// for `FROZEN_AFTER`.
+    fn mark_if_frozen(&self, canvas: &mut Mat, slot: &Slot, tile: Area) -> Result<()> {
+        match slot.idle() {
+            Some(idle) if idle >= FROZEN_AFTER => frozen_overlay(canvas, tile, idle.as_secs()),
+            _ => Ok(()),
+        }
     }
 
     fn placeholder(&self, canvas: &mut Mat, tile: Area, label: &str) -> Result<()> {
@@ -428,6 +506,45 @@ mod tests {
         let with_info = r.render(&a, &hub).unwrap();
         let diff = core::norm2(&with_map, &with_info, core::NORM_L1, &core::no_array()).unwrap();
         assert!(diff > 0.0);
+    }
+
+    #[test]
+    fn frozen_stream_gets_a_half_transparent_warning() {
+        let hub = Hub::default();
+        let feed = || {
+            Mat::new_size_with_default(
+                Size::new(704, 576),
+                core::CV_8UC3,
+                Scalar::new(0.0, 200.0, 0.0, 0.0),
+            )
+            .unwrap()
+        };
+        hub.cameras[1].publish(feed());
+        let r = Renderer {
+            width: 800,
+            height: 600,
+            low_cpu: false,
+        };
+        let mut a = app();
+        a.apply(Action::SetMode(Mode::Single));
+        a.current = 1;
+        let live = r.render(&a, &hub).unwrap();
+        hub.cameras[1].backdate(Duration::from_secs(5));
+        let frozen = r.render(&a, &hub).unwrap();
+        let diff = core::norm2(&live, &frozen, core::NORM_L1, &core::no_array()).unwrap();
+        assert!(diff > 0.0, "warning not drawn");
+        // The warning is half transparent: the feed still shows through in
+        // the middle of the triangle's red (0,0,230 over 0,200,0 -> g 100).
+        let mut seen_blend = false;
+        for y in 0..600 {
+            for x in 0..800 {
+                let p = frozen.at_2d::<core::Vec3b>(y, x).unwrap().0;
+                if p == [0, 100, 115] {
+                    seen_blend = true;
+                }
+            }
+        }
+        assert!(seen_blend, "symbol is not blended at 50%");
     }
 
     #[test]

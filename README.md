@@ -164,6 +164,12 @@ the biggest takes the top left tile, which is the taller row when rows differ.
 Try it with `dcmk --test --test-motion all --multi-motion`. A camera stays in the
 layout for 3 s after its motion stops, like the single camera zoom.
 
+## Frozen streams
+
+A camera that has delivered no new frame for 2 seconds keeps showing its last
+picture, with a red warning triangle, "STREAM FROZEN" and the time without
+frames drawn over it at 50% opacity. The warning disappears when frames resume.
+
 ## Ignore areas and alarm pixels
 
 ```sh
