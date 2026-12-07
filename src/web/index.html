@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dcmk live</title>
+<style>
+  body { margin: 0; background: #111; color: #eee; font: 14px sans-serif; text-align: center; }
+  nav { padding: 8px; }
+  button { background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; padding: 6px 12px; margin: 2px; cursor: pointer; }
+  button.on { background: #e08000; color: #000; }
+  img { max-width: 100%; max-height: calc(100vh - 90px); }
+  #status { padding: 4px; color: #999; }
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<img id="video" alt="live video">
+<div id="status">connecting</div>
+<script>
+  const token = new URLSearchParams(location.search).get("token") || "";
+  const video = document.getElementById("video");
+  const status = document.getElementById("status");
+  const sources = [["view", "Kiosk"], ["0", "Mosaic"]];
+  for (let i = 1; i <= 8; i++) sources.push([String(i), "Cam " + i]);
+  let socket, retry, current = "view", url;
+
+  function show(source) {
+    current = source;
+    for (const b of document.querySelectorAll("button")) b.classList.toggle("on", b.dataset.source === source);
+    clearTimeout(retry);
+    if (socket) { socket.onclose = null; socket.close(); }
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(`${scheme}://${location.host}/ws?source=${source}&token=${encodeURIComponent(token)}`);
+    status.textContent = "connecting";
+    socket.onmessage = (e) => {
+      const next = URL.createObjectURL(new Blob([e.data], { type: "image/jpeg" }));
+      video.onload = () => { if (url && url !== video.src) URL.revokeObjectURL(url); url = video.src; };
+      if (video.src && video.src !== url) URL.revokeObjectURL(video.src);
+      video.src = next;
+      status.textContent = "live";
+    };
+    socket.onclose = () => {
+      status.textContent = "disconnected, retrying (wrong token, or too many viewers?)";
+      retry = setTimeout(() => show(current), 2000);
+    };
+  }
+
+  for (const [source, label] of sources) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.dataset.source = source;
+    b.onclick = () => show(source);
+    document.getElementById("nav").appendChild(b);
+  }
+  show("view");
+</script>
+</body>
+</html>

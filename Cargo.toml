@@ -1,0 +1,30 @@
+[package]
+name = "dcmk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "motion detection kiosk for dahua cameras"
+license = "MIT"
+
+[features]
+default = ["sound"]
+sound = ["dep:rodio"]
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4", features = ["derive", "env"] }
+crossterm = "0.29"
+ctrlc = { version = "3", features = ["termination"] }
+ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+libc = "0.2"
+opencv = { version = "0.102", default-features = false, features = ["imgproc", "imgcodecs", "video", "highgui", "clang-runtime"] }
+serde = { version = "1", features = ["derive"] }
+rodio = { version = "0.21", default-features = false, features = ["playback", "wav"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
