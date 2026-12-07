@@ -3,7 +3,7 @@
 Motion detection kiosk for Dahua cameras. A Rust rebuild of
 [dahua_camera_motion](https://github.com/0000xFFFF/dahua_camera_motion).
 
-For this project to work you must enable channel 0 and RTSP in your dahua web portal settings.
+For the project to function correctly, you must enable **Channel 0** and **RTSP** in your Dahua web portal settings.
 
 
 ## Connecting...
@@ -31,8 +31,7 @@ Motion detection is done on camera 0 (dahua makes a 704x576 mosaic of all 8 came
 </p>
 
 
-Instead of doing detection on 8 (1920x1080) streams (16588800 pixels), we feed the motion detector only channel 0 (mosaic), so depending on the area of the mosaic we focus on that camera stream.
-(e.g. we detect motion in top left corner it will zoom on camera 1 (but it's a 1920x1080 stream)).
+Instead of running motion detection on all 8 individual 1920×1080 streams (16,588,800 pixels in total), we perform detection exclusively on channel 0 (the mosaic). When motion is detected in a specific area of the mosaic, we identify the corresponding camera and display its full-resolution 1920×1080 stream for viewing. For example, motion detected in the top-left corner of the mosaic identifies camera 1, whose full-resolution stream is then displayed.
 
 Test with ffplay if you can play the stream:
 ```bash
@@ -210,29 +209,31 @@ layout for 3 s after its motion stops, like the single camera zoom.
 
 ### Ignore areas
 
-Ignore areas (contours) is just a blacked out filter we apply to the mosaic image before we feed it to the detector.
+Ignore areas (contours) allow you to mask specific regions of the mosaic image before it is passed to the motion detector. Any motion within these regions is ignored.
 
-Useful if you have a tree in the shot, wind will move the tree causing the motion detector to keep zooming on that camera, use ignore areas to ignore annoying stuff.
+This is useful for filtering out sources of unwanted motion, such as trees moving in the wind, which could otherwise repeatedly trigger motion detection and cause the application to switch to that camera.
 
 ![test](assets/preview/ignore.gif)
 
-- Click around to get pixel coords (printed in terminal).
-- Press `c` to put contour point
-- Close each area with `v`
-- `b` clears all.
+Controls:
+- Click anywhere to display pixel coordinates in the terminal.
+- Press `c` to add a contour point.
+- Press `v` to close and finalize the current contour.
+- Press `b` to clear all ignore areas.
 
 ### Alarm pixels
 
-Alarm pixels are pixels you can place down which will play a sound if detection is near it.
+Alarm pixels allow you to designate specific pixels within the motion detection area that trigger a sound when motion is detected at their location.
 
 (default sound is in: "assets/clicky-8-bit-sfx.wav")
 
-Useful to place on doors if your camera points to one.
+This is useful for monitoring specific points of interest, such as doors or entrances, within a camera's field of view.
 
 ![test](assets/preview/alarm.gif)
 
-- Press `x` to place down alarm pixel.
-- `z` to clear them all.
+Controls:
+- Press `x` to place an alarm pixel.
+- Press `z` to clear all alarm pixels.
 
 Run this to make them:
 ```sh
