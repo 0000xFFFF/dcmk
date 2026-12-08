@@ -75,6 +75,28 @@ pub enum TestMotion {
 }
 
 /// A 0/1 option, as in the C++ version.
+fn parse_fps(s: &str) -> Result<f64, String> {
+    let fps: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
+    if (0.1..=240.0).contains(&fps) {
+        Ok(fps)
+    } else {
+        Err("fps must be between 0.1 and 240".into())
+    }
+}
+
+fn parse_fps_cam(s: &str) -> Result<(u8, f64), String> {
+    let (index, fps) = s
+        .split_once('=')
+        .ok_or("expected INDEX=FPS, for example 3=10")?;
+    let index: u8 = index
+        .trim()
+        .parse()
+        .ok()
+        .filter(|i| *i <= crate::geom::CHANNELS)
+        .ok_or_else(|| format!("camera index must be 0-{}", crate::geom::CHANNELS))?;
+    Ok((index, parse_fps(fps.trim())?))
+}
+
 macro_rules! switch {
     () => {
         clap::value_parser!(u8).range(0..=1)
@@ -197,6 +219,18 @@ pub struct Cli {
     #[arg(long = "enable_motion_zoom_largest", default_value_t = 1, value_parser = switch!(), help_heading = "Motion")]
     pub enable_motion_zoom_largest: u8,
 
+    /// Frame rate limit for every camera (test cameras run at this rate,
+    /// real streams are thinned out to it; default: as sent / 25 in --test)
+    #[arg(long, value_parser = parse_fps, help_heading = "Timing")]
+    pub fps: Option<f64>,
+    /// Frame rate for one camera only, as INDEX=FPS (0 = mosaic, 1-8 = cameras).
+    /// Repeatable; wins over --fps. Example: --fps-cam 3=5 --fps-cam 4=30
+    #[arg(long = "fps-cam", value_name = "INDEX=FPS", value_parser = parse_fps_cam, help_heading = "Timing")]
+    pub fps_cam: Vec<(u8, f64)>,
+    /// Show the "stream frozen" warning after this many ms without a new
+    /// frame (0 = never). Keep it above 1000 / fps.
+    #[arg(long = "frozen-ms", default_value_t = 2000, help_heading = "Timing")]
+    pub frozen_ms: u64,
     /// Draw loop period in ms (-1 = follow the camera frame rate)
     #[arg(long = "sleep_ms_draw", default_value_t = -1, allow_negative_numbers = true, help_heading = "Timing")]
     pub sleep_ms_draw: i64,
@@ -282,6 +316,25 @@ mod tests {
                 .chain(line.split_whitespace())
                 .map(str::to_string),
         ))
+    }
+
+    #[test]
+    fn fps_and_frozen_options() {
+        let c = parse("--test --fps 15 --fps-cam 3=5 --fps-cam 4=30 --frozen-ms 500").unwrap();
+        assert_eq!(c.fps, Some(15.0));
+        assert_eq!(c.fps_cam, vec![(3, 5.0), (4, 30.0)]);
+        assert_eq!(c.frozen_ms, 500);
+        let d = parse("--test").unwrap();
+        assert_eq!((d.fps, d.frozen_ms), (None, 2000));
+        for bad in [
+            "--fps 0",
+            "--fps abc",
+            "--fps-cam 3",
+            "--fps-cam 9=10",
+            "--fps-cam 1=0",
+        ] {
+            assert!(parse(bad).is_err(), "{bad} should be refused");
+        }
     }
 
     #[test]

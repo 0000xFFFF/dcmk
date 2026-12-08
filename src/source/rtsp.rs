@@ -203,7 +203,17 @@ impl Converter {
 }
 
 /// Plays one connection until it fails or `stop` is set.
-fn play(cfg: &RtspConfig, channel: u8, stop: &AtomicBool, publish: &impl Fn(Mat)) -> Result<()> {
+fn play(
+    cfg: &RtspConfig,
+    channel: u8,
+    fps: Option<f64>,
+    stop: &AtomicBool,
+    publish: &impl Fn(Mat),
+) -> Result<()> {
+    // Frames that arrive faster than the limit are decoded (needed for the
+    // codec to stay in sync) but neither converted nor published.
+    let min_gap = fps.map(|f| Duration::from_secs_f64(1.0 / f));
+    let mut last_publish: Option<Instant> = None;
     let watch = Watch {
         stop,
         start: Instant::now(),
@@ -243,6 +253,12 @@ fn play(cfg: &RtspConfig, channel: u8, stop: &AtomicBool, publish: &impl Fn(Mat)
         while decoder.receive_frame(&mut decoded).is_ok() {
             errors = 0;
             watch.progress();
+            if let (Some(gap), Some(last)) = (min_gap, last_publish)
+                && last.elapsed() < gap
+            {
+                continue;
+            }
+            last_publish = Some(Instant::now());
             let hardware = decoded.format() == Pixel::VAAPI;
             let mat = if hardware {
                 converter.convert(&download(&decoded)?)?
@@ -270,11 +286,17 @@ fn play(cfg: &RtspConfig, channel: u8, stop: &AtomicBool, publish: &impl Fn(Mat)
     Ok(())
 }
 
-pub fn run(cfg: &RtspConfig, channel: u8, stop: &AtomicBool, publish: impl Fn(Mat)) {
+pub fn run(
+    cfg: &RtspConfig,
+    channel: u8,
+    fps: Option<f64>,
+    stop: &AtomicBool,
+    publish: impl Fn(Mat),
+) {
     let mut reported = String::new();
     while !stop.load(Ordering::Relaxed) {
         let delivered = Cell::new(false);
-        let result = play(cfg, channel, stop, &|mat| {
+        let result = play(cfg, channel, fps, stop, &|mat| {
             delivered.set(true);
             publish(mat);
         });

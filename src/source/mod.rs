@@ -14,6 +14,38 @@ use crate::geom::CHANNELS;
 pub use rtsp::RtspConfig;
 pub use synthetic::TestConfig;
 
+/// Frame rate limits: `all` applies to every camera, `per` overrides it for one.
+/// Channel 0 is the mosaic stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FpsPlan {
+    pub all: Option<f64>,
+    pub per: [Option<f64>; CHANNELS as usize + 1],
+}
+
+impl FpsPlan {
+    pub fn new(all: Option<f64>, per: &[(u8, f64)]) -> FpsPlan {
+        let mut plan = FpsPlan {
+            all,
+            ..FpsPlan::default()
+        };
+        for &(ch, fps) in per {
+            if let Some(slot) = plan.per.get_mut(usize::from(ch)) {
+                *slot = Some(fps);
+            }
+        }
+        plan
+    }
+
+    /// The wanted rate for a channel; a per-camera value wins over `all`.
+    pub fn get(&self, channel: u8) -> Option<f64> {
+        self.per
+            .get(usize::from(channel))
+            .copied()
+            .flatten()
+            .or(self.all)
+    }
+}
+
 #[derive(Clone)]
 pub enum SourceKind {
     Test(TestConfig),
@@ -32,17 +64,19 @@ pub struct Sources {
     kind: SourceKind,
     hub: Arc<Hub>,
     epoch: Instant,
+    fps: FpsPlan,
     readers: [Option<Reader>; CHANNELS as usize + 1],
     /// Readers that were told to stop and are still shutting down.
     retired: Vec<JoinHandle<()>>,
 }
 
 impl Sources {
-    pub fn new(kind: SourceKind, hub: Arc<Hub>) -> Sources {
+    pub fn new(kind: SourceKind, hub: Arc<Hub>, fps: FpsPlan) -> Sources {
         Sources {
             kind,
             hub,
             epoch: Instant::now(),
+            fps,
             readers: Default::default(),
             retired: Vec::new(),
         }
@@ -82,14 +116,15 @@ impl Sources {
             stop.clone(),
             self.epoch,
         );
+        let fps = self.fps.get(channel);
         let thread = std::thread::spawn(move || {
             // A retired reader must not overwrite the slot of its successor.
             let publish = |mat| {
                 hub.cameras[usize::from(channel)].publish_unless(mat, &flag);
             };
             match kind {
-                SourceKind::Test(cfg) => synthetic::run(&cfg, channel, epoch, &flag, publish),
-                SourceKind::Rtsp(cfg) => rtsp::run(&cfg, channel, &flag, publish),
+                SourceKind::Test(cfg) => synthetic::run(&cfg, channel, fps, epoch, &flag, publish),
+                SourceKind::Rtsp(cfg) => rtsp::run(&cfg, channel, fps, &flag, publish),
             }
         });
         Reader {
@@ -124,5 +159,20 @@ pub fn sleep_unless(stop: &AtomicBool, total: Duration) {
             break;
         }
         std::thread::sleep(left.min(Duration::from_millis(50)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_fps_wins_over_global_fps() {
+        let plan = FpsPlan::new(Some(10.0), &[(3, 5.0), (0, 1.0)]);
+        assert_eq!(plan.get(3), Some(5.0));
+        assert_eq!(plan.get(0), Some(1.0));
+        assert_eq!(plan.get(4), Some(10.0));
+        assert_eq!(FpsPlan::new(None, &[(2, 7.0)]).get(1), None);
+        assert_eq!(FpsPlan::new(None, &[(2, 7.0)]).get(2), Some(7.0));
     }
 }

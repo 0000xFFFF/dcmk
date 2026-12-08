@@ -264,9 +264,14 @@ fn run(cli: Cli) -> Result<()> {
         width: screen.0,
         height: screen.1,
         low_cpu,
+        frozen_after: (cli.frozen_ms > 0).then(|| Duration::from_millis(cli.frozen_ms)),
     };
     let app = Arc::new(Mutex::new(state));
-    let mut sources = Sources::new(source_kind(&cli), hub.clone());
+    let mut sources = Sources::new(
+        source_kind(&cli),
+        hub.clone(),
+        source::FpsPlan::new(cli.fps, &cli.fps_cam),
+    );
     let stop_detector = Arc::new(AtomicBool::new(false));
     let detector = {
         let settings = detect::DetectSettings {

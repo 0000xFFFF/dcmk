@@ -11,9 +11,6 @@ use crate::app::{App, Mode, View};
 use crate::frame::{Hub, Slot};
 use crate::geom::{Area, CHANNELS, MOSAIC_H, MOSAIC_W, cell_area, mosaic_to_tile};
 
-/// A camera that has sent nothing for this long is shown as frozen.
-const FROZEN_AFTER: Duration = Duration::from_secs(2);
-
 const MINIMAP_W: i32 = MOSAIC_W / 4;
 const MINIMAP_H: i32 = MOSAIC_H / 4;
 
@@ -161,7 +158,7 @@ fn text(
 /// Error symbol (warning triangle) and a message drawn over the whole tile at
 /// 50% opacity: the symbol is painted on a copy that is then blended 1:1 with
 /// the untouched feed.
-fn frozen_overlay(canvas: &mut Mat, tile: Area, seconds: u64) -> Result<()> {
+fn frozen_overlay(canvas: &mut Mat, tile: Area, seconds: f64) -> Result<()> {
     if tile.w < 40 || tile.h < 40 {
         return Ok(());
     }
@@ -206,7 +203,7 @@ fn frozen_overlay(canvas: &mut Mat, tile: Area, seconds: u64) -> Result<()> {
     let mut y = bottom + (unit * 0.08) as i32 + (scale * 24.0) as i32;
     for (line, factor) in [
         ("STREAM FROZEN".to_string(), 1.0),
-        (format!("no new frames for {seconds} s"), 0.6),
+        (format!("no new frames for {seconds:.1} s"), 0.6),
     ] {
         let s = scale * factor;
         let t = ((s * 2.0) as i32).max(2);
@@ -225,6 +222,8 @@ pub struct Renderer {
     pub height: i32,
     /// Cameras are cropped out of channel 0 when their own stream is missing.
     pub low_cpu: bool,
+    /// A camera silent for this long is marked as frozen; None turns it off.
+    pub frozen_after: Option<Duration>,
 }
 
 impl Renderer {
@@ -276,10 +275,12 @@ impl Renderer {
     }
 
     /// Draws the frozen-stream warning when `slot` has not delivered a frame
-    /// for `FROZEN_AFTER`.
+    /// for `frozen_after`.
     fn mark_if_frozen(&self, canvas: &mut Mat, slot: &Slot, tile: Area) -> Result<()> {
-        match slot.idle() {
-            Some(idle) if idle >= FROZEN_AFTER => frozen_overlay(canvas, tile, idle.as_secs()),
+        match (slot.idle(), self.frozen_after) {
+            (Some(idle), Some(limit)) if idle >= limit => {
+                frozen_overlay(canvas, tile, idle.as_secs_f64())
+            }
             _ => Ok(()),
         }
     }
@@ -493,6 +494,7 @@ mod tests {
             width: 800,
             height: 600,
             low_cpu: false,
+            frozen_after: Some(Duration::from_secs(2)),
         };
         let mut a = app();
         a.apply(Action::SetMode(Mode::All));
@@ -524,12 +526,23 @@ mod tests {
             width: 800,
             height: 600,
             low_cpu: false,
+            frozen_after: Some(Duration::from_secs(2)),
         };
         let mut a = app();
         a.apply(Action::SetMode(Mode::Single));
         a.current = 1;
         let live = r.render(&a, &hub).unwrap();
         hub.cameras[1].backdate(Duration::from_secs(5));
+        // Switched off: nothing is drawn however long the feed is silent.
+        let off = Renderer {
+            frozen_after: None,
+            ..r
+        };
+        let same = r.render(&a, &hub).unwrap();
+        let unmarked = off.render(&a, &hub).unwrap();
+        let d = core::norm2(&live, &unmarked, core::NORM_L1, &core::no_array()).unwrap();
+        assert_eq!(d, 0.0);
+        let _ = same;
         let frozen = r.render(&a, &hub).unwrap();
         let diff = core::norm2(&live, &frozen, core::NORM_L1, &core::no_array()).unwrap();
         assert!(diff > 0.0, "warning not drawn");
@@ -565,6 +578,7 @@ mod tests {
                 width: w,
                 height: h,
                 low_cpu: true,
+                frozen_after: None,
             };
             for m in 0..5 {
                 a.apply(Action::SetMode(Mode::from_index(m)));

@@ -11,7 +11,8 @@ use opencv::prelude::*;
 use super::sleep_unless;
 use crate::geom::{CHANNELS, MOSAIC_H, MOSAIC_W, cell_area};
 
-const FPS: u64 = 25;
+/// Frame rate of a test camera unless --fps says otherwise.
+const DEFAULT_FPS: f64 = 25.0;
 /// How long each camera moves for in `turns` mode.
 pub const TURN_SECS: f64 = 6.0;
 
@@ -39,6 +40,7 @@ pub fn animation_time(channel: u8, t: f64, all_move: bool) -> f64 {
 pub fn run(
     cfg: &TestConfig,
     channel: u8,
+    fps: Option<f64>,
     epoch: Instant,
     stop: &AtomicBool,
     publish: impl Fn(Mat),
@@ -50,6 +52,7 @@ pub fn run(
     };
     let result = (|| -> Result<()> {
         let background = background(channel, size)?;
+        let period = Duration::from_secs_f64(1.0 / fps.unwrap_or(DEFAULT_FPS));
         let mut next = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             let t = epoch.elapsed().as_secs_f64();
@@ -68,7 +71,7 @@ pub fn run(
                 )?;
             }
             publish(frame);
-            next += Duration::from_millis(1000 / FPS);
+            next += period;
             // Drop frames rather than race to catch up when the machine is slow.
             next = next.max(Instant::now());
             sleep_unless(stop, next.saturating_duration_since(Instant::now()));
@@ -338,5 +341,33 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod fps_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn test_camera_honours_the_fps_limit() {
+        let stop = AtomicBool::new(false);
+        let count = AtomicUsize::new(0);
+        let cfg = TestConfig {
+            width: 64,
+            height: 48,
+            all_move: true,
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                run(&cfg, 1, Some(10.0), Instant::now(), &stop, |_| {
+                    count.fetch_add(1, Ordering::Relaxed);
+                })
+            });
+            std::thread::sleep(Duration::from_millis(1050));
+            stop.store(true, Ordering::Relaxed);
+        });
+        let n = count.load(Ordering::Relaxed);
+        assert!((9..=12).contains(&n), "{n} frames in one second at 10 fps");
     }
 }
