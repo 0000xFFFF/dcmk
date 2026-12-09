@@ -48,7 +48,7 @@ jobs:
         run: |
           NAME="dcmk-${GITHUB_REF_NAME//\//-}-linux-x86_64"
           mkdir "$NAME"
-          cp target/release/dcmk README.md LICENSE launch.sh "$NAME/"
+          cp target/release/dcmk README.md LICENSE "$NAME/"
           cp -r assets "$NAME/"
           tar -czf "$NAME.tar.gz" "$NAME"
 
