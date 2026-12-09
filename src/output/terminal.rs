@@ -93,6 +93,12 @@ impl Drop for Terminal {
 }
 
 /// `println!` that also returns the cursor to column 0 while in raw mode.
+/// (Windows consoles already do this.)
+#[cfg(not(unix))]
+pub fn fix_newlines() {}
+
+/// `println!` that also returns the cursor to column 0 while in raw mode.
+#[cfg(unix)]
 pub fn fix_newlines() {
     if terminal::is_raw_mode_enabled().unwrap_or(false) {
         // Keep output processing on so log lines stay aligned.
