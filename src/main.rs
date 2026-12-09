@@ -23,7 +23,6 @@ use app::{Action, App, Mode, Toggles, View};
 use cli::{Cli, HwAccel, TestMotion};
 use frame::{Hub, lock};
 use geom::{MOSAIC_H, MOSAIC_W, Pt};
-use output::fb::Framebuffer;
 use output::window::Window;
 use output::{Headless, Input, Output, Terminal};
 use render::Renderer;
@@ -186,6 +185,20 @@ fn handle(input: Input, app: &mut App, screen: (i32, i32)) {
     }
 }
 
+/// Opens the Linux framebuffer as the output.
+#[cfg(target_os = "linux")]
+fn open_framebuffer(device: &str) -> Result<(Box<dyn Output>, (i32, i32))> {
+    let fb = output::fb::Framebuffer::open(device)?;
+    let size = fb.size();
+    Ok((Box::new(fb), size))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_framebuffer(_device: &str) -> Result<(Box<dyn Output>, (i32, i32))> {
+    bail!("--fb only exists on Linux")
+}
+
+#[cfg(unix)]
 fn hangup_ignored() -> bool {
     // SAFETY: only reads the current disposition into a zeroed struct.
     unsafe {
@@ -193,6 +206,11 @@ fn hangup_ignored() -> bool {
         libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut old) == 0
             && old.sa_sigaction == libc::SIG_IGN
     }
+}
+
+#[cfg(not(unix))]
+fn hangup_ignored() -> bool {
+    false
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -215,7 +233,10 @@ fn run(cli: Cli) -> Result<()> {
         if ignore_hangup {
             // Started with nohup: keep surviving the terminal closing.
             // SAFETY: installing the standard "ignore" disposition.
-            unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+            #[cfg(unix)]
+            unsafe {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN)
+            };
         }
     }
 
@@ -246,9 +267,7 @@ fn run(cli: Cli) -> Result<()> {
     }
     // Opened last: from here on the console may be in graphics or raw mode.
     let (mut output, screen): (Box<dyn Output>, _) = if let Some(device) = &cli.fb {
-        let fb = Framebuffer::open(device)?;
-        let size = fb.size();
-        (Box::new(fb), size)
+        open_framebuffer(device)?
     } else if cli.headless {
         (Box::new(Headless(Terminal::new()?)), window_size)
     } else {

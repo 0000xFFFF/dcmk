@@ -1,6 +1,7 @@
 //! Where the picture goes: an OpenCV window, the Linux framebuffer, or nowhere.
 
 pub mod cursor;
+#[cfg(target_os = "linux")]
 pub mod fb;
 mod terminal;
 pub mod window;

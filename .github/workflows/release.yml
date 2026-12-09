@@ -1,0 +1,151 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch: # manual run = build + artifacts only, no release
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # Prebuilt shared FFmpeg for Windows (BtbN). GPL build = includes libx264/libx265.
+  FFMPEG_WIN_ZIP: ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip
+
+jobs:
+  build-linux:
+    name: Build Linux
+    # 24.04 ships FFmpeg 6.1 and OpenCV 4.6 dev libraries
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg, OpenCV and audio dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev \
+            libswscale-dev libavfilter-dev libavdevice-dev \
+            libopencv-dev libasound2-dev \
+            pkg-config clang libclang-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Smoke test
+        run: ./target/release/dcmk --version
+
+      - name: Package
+        run: |
+          NAME="dcmk-${GITHUB_REF_NAME//\//-}-linux-x86_64"
+          mkdir "$NAME"
+          cp target/release/dcmk README.md LICENSE launch.sh "$NAME/"
+          cp -r assets "$NAME/"
+          tar -czf "$NAME.tar.gz" "$NAME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dcmk-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download FFmpeg (shared, with headers and import libs)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$env:FFMPEG_WIN_ZIP"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\ffmpeg.zip"
+          Expand-Archive "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffmpeg"
+          $dir = (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Directory | Select-Object -First 1).FullName
+          Write-Host "FFmpeg dir: $dir"
+          "FFMPEG_DIR=$dir" >> $env:GITHUB_ENV
+          "$dir\bin" >> $env:GITHUB_PATH
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+
+      # Prebuilt OpenCV for Windows; the opencv crate finds it through these variables.
+      - name: Install OpenCV
+        shell: pwsh
+        run: |
+          choco install opencv -y --no-progress
+          $root = "C:\tools\opencv\build"
+          if (-not (Test-Path $root)) { throw "OpenCV not found in $root" }
+          $lib = Get-ChildItem "$root\x64\vc*\lib" -Directory | Select-Object -First 1
+          $bin = Get-ChildItem "$root\x64\vc*\bin" -Directory | Select-Object -First 1
+          $world = (Get-ChildItem "$($lib.FullName)\opencv_world*.lib" | Where-Object { $_.Name -notmatch 'd\.lib$' } | Select-Object -First 1).BaseName
+          Write-Host "OpenCV: $root, lib $($lib.FullName), $world"
+          "OPENCV_INCLUDE_PATHS=$root\include" >> $env:GITHUB_ENV
+          "OPENCV_LINK_PATHS=$($lib.FullName)" >> $env:GITHUB_ENV
+          "OPENCV_LINK_LIBS=$world" >> $env:GITHUB_ENV
+          "OPENCV_BIN=$($bin.FullName)" >> $env:GITHUB_ENV
+          "$($bin.FullName)" >> $env:GITHUB_PATH
+
+      # Gives bindgen/clang the MSVC include paths
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        shell: pwsh
+        run: cargo build --release --locked
+
+      - name: Smoke test
+        shell: pwsh
+        run: .\target\release\dcmk.exe --version
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "dcmk-$($env:GITHUB_REF_NAME -replace '/','-')-windows-x86_64"
+          New-Item -ItemType Directory -Path $name | Out-Null
+          Copy-Item target\release\dcmk.exe, README.md, LICENSE -Destination $name
+          Copy-Item assets -Destination $name -Recurse
+          # Runtime DLLs: FFmpeg (not ffmpeg.exe / ffplay.exe / ffprobe.exe) and OpenCV
+          Copy-Item "$env:FFMPEG_DIR\bin\*.dll" -Destination $name
+          Copy-Item "$env:OPENCV_BIN\opencv_world*.dll" -Destination $name -Exclude "*d.dll"
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dcmk-*-windows-x86_64.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List files
+        run: ls -lh dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            **Windows:** unzip and run `dcmk.exe` (FFmpeg and OpenCV DLLs are included).
+            `--fb` (Linux framebuffer) is not available on Windows.
+
+            **Linux:** needs the FFmpeg 6.x and OpenCV 4.x shared libraries, e.g. on Ubuntu 24.04:
+            `sudo apt install ffmpeg libopencv-dev libasound2`

@@ -67,6 +67,12 @@ impl Terminal {
     }
 }
 
+#[cfg(not(unix))]
+fn hung_up() -> bool {
+    false
+}
+
+#[cfg(unix)]
 fn hung_up() -> bool {
     let mut fd = libc::pollfd {
         fd: libc::STDIN_FILENO,
