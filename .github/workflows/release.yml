@@ -75,6 +75,9 @@ jobs:
           "FFMPEG_DIR=$dir" >> $env:GITHUB_ENV
           "$dir\bin" >> $env:GITHUB_PATH
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          # The runner's Visual Studio 18 STL insists on Clang 22, the runner has 20.
+          # opencv-binding-generator only parses headers, so the check can be skipped.
+          "OPENCV_CLANG_ARGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $env:GITHUB_ENV
 
       # Prebuilt OpenCV for Windows; the opencv crate finds it through these variables.
       - name: Install OpenCV
@@ -118,6 +121,7 @@ jobs:
           Copy-Item "$env:FFMPEG_DIR\bin\*.dll" -Destination $name
           Copy-Item "$env:OPENCV_BIN\opencv_world*.dll" -Destination $name -Exclude "*d.dll"
           Compress-Archive -Path $name -DestinationPath "$name.zip"
+
 
       - uses: actions/upload-artifact@v4
         with:
