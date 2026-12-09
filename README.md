@@ -8,7 +8,7 @@ For the project to function correctly, you must enable **Channel 0** and **RTSP*
 
 ## Connecting...
 
-![test](assets/preview/connecting.png)
+![test](preview/connecting.png)
 
 <p align="center">
   <i>This is what the default layout looks like (there are more!).</i>
@@ -18,14 +18,14 @@ For the project to function correctly, you must enable **Channel 0** and **RTSP*
 
 By default we zoom on the camera that has the largest detected motion.
 
-![test](assets/preview/motion_zoom_largest.gif)
+![test](preview/motion_zoom_largest.gif)
 <p align="center">
   <i>Not real camera footage! (for privacy reasons) (--test footage)</i>
 </p>
 
 Motion detection is done on camera 0 (dahua makes a 704x576 mosaic of all 8 cameras on it).
 
-![test](assets/preview/mosaic.jpeg)
+![test](preview/mosaic.jpeg)
 <p align="center">
   <i>Mosaic.</i>
 </p>
@@ -42,7 +42,7 @@ ffplay -rtsp_transport tcp "rtsp://username:password@device_ip:554/cam/realmonit
 
 ## Frozen streams
 
-![test](assets/preview/stream_frozen.png)
+![test](preview/stream_frozen.png)
 <p align="center">
   <i>Example of real footage.</i>
 </p>
@@ -213,7 +213,7 @@ Ignore areas (contours) allow you to mask specific regions of the mosaic image b
 
 This is useful for filtering out sources of unwanted motion, such as trees moving in the wind, which could otherwise repeatedly trigger motion detection and cause the application to switch to that camera.
 
-![test](assets/preview/ignore.gif)
+![test](preview/ignore.gif)
 
 Controls:
 - Click anywhere to display pixel coordinates in the terminal.
