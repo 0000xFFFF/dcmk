@@ -229,7 +229,7 @@ Alarm pixels allow you to designate specific pixels within the motion detection 
 
 This is useful for monitoring specific points of interest, such as doors or entrances, within a camera's field of view.
 
-![test](assets/preview/alarm.gif)
+![test](preview/alarm.gif)
 
 Controls:
 - Press `x` to place an alarm pixel.
