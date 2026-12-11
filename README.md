@@ -97,7 +97,7 @@ including `-ww`, `-dm`, `-fca` and friends.
 
 The intended way to run this is on a dedicated screen is the
 [cage](https://github.com/cage-kiosk/cage) Wayland kiosk compositor, which
-runs one program fullscreen and nothing else. `launch.sh` does that:
+runs one program fullscreen and nothing else. `launch_cage.sh` does that:
 
 ```sh
 exec cage -- sh -c '
